@@ -27,6 +27,7 @@
  * No dependencies: Node 22 has fetch and can sign ES256 itself.
  */
 import { createHash, createPrivateKey, sign } from "node:crypto";
+import { gunzipSync } from "node:zlib";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -348,6 +349,100 @@ async function builds(appId) {
   }
 }
 
+// ---- analytics ----
+
+/** Add up a tab-separated report: total of `valueCol` per value of `keyCol`, overall and per day. */
+export function summarise(tsv, keyCol, valueCol) {
+  const [head, ...rows] = tsv.trim().split("\n").map((l) => l.split("\t"));
+  const k = head.indexOf(keyCol), v = head.indexOf(valueCol), d = head.indexOf("Date");
+  const total = new Map(), byDay = new Map();
+  if (v < 0 || d < 0) return { total, byDay, columns: head };
+  for (const r of rows) {
+    const key = k < 0 ? valueCol : r[k];
+    const n = Number(r[v]) || 0;
+    total.set(key, (total.get(key) ?? 0) + n);
+    const day = byDay.get(r[d]) ?? new Map();
+    day.set(key, (day.get(key) ?? 0) + n);
+    byDay.set(r[d], day);
+  }
+  return { total, byDay, columns: head };
+}
+
+/** The reports worth reading, and which column to count by. */
+const REPORTS = [
+  { name: "App Store Discovery and Engagement Standard", key: "Event", value: "Counts", label: "Store listing (impressions, page views)" },
+  { name: "App Downloads Standard", key: "Download Type", value: "Counts", label: "Downloads" },
+  { name: "App Sessions Standard", key: null, value: "Sessions", label: "Sessions" },
+  { name: "App Store Installation and Deletion Standard", key: "Event", value: "Counts", label: "Installs and deletions" },
+  { name: "App Crashes", key: "Device", value: "Crashes", label: "Crashes" },
+];
+
+/**
+ * Read-only apart from one thing: Apple only produces analytics for an app that has asked for
+ * them, so the first run files a standing request (and a one-off backfill of history). Reports
+ * then appear a day or two later, and every run after that just reads them.
+ */
+async function analytics(appId, { dryRun }) {
+  try {
+    const look = await (await fetch(`https://itunes.apple.com/lookup?id=${appId}&country=us`)).json();
+    const r = look.results?.[0];
+    if (r) console.log(`Live on the store: ${r.version}. Rating ${r.averageUserRating ?? "none"} from ${r.userRatingCount ?? 0} ratings (US).`);
+  } catch { /* the public lookup is a nice-to-have */ }
+
+  try {
+    const reviews = await get(`/v1/apps/${appId}/customerReviews?sort=-createdDate&limit=10`);
+    console.log(`\nNewest reviews: ${reviews.data.length ? "" : "none"}`);
+    for (const rv of reviews.data) {
+      const a = rv.attributes;
+      console.log(`  ${a.createdDate.slice(0, 10)} ${"*".repeat(a.rating)} ${a.territory}: ${a.title ?? ""} | ${(a.body ?? "").replace(/\s+/g, " ").slice(0, 160)}`);
+    }
+  } catch (e) { console.log(`\nReviews: not readable with this key (${e.message.slice(0, 120)})`); }
+
+  let requests = (await get(`/v1/apps/${appId}/analyticsReportRequests`)).data;
+  const live = requests.filter((q) => !q.attributes.stoppedDueToInactivity);
+  console.log(`\nAnalytics report requests: ${requests.map((q) => `${q.attributes.accessType}${q.attributes.stoppedDueToInactivity ? " (stopped)" : ""}`).join(", ") || "none"}`);
+  if (!live.some((q) => q.attributes.accessType === "ONGOING")) {
+    if (dryRun) { console.log("No standing request. A real run would file one; nothing to read until then."); return; }
+    for (const accessType of ["ONGOING", "ONE_TIME_SNAPSHOT"]) {
+      await api("POST", "/v1/analyticsReportRequests", { data: { type: "analyticsReportRequests", attributes: { accessType }, relationships: { app: { data: { type: "apps", id: appId } } } } });
+      console.log(`  filed a ${accessType} request`);
+    }
+    console.log("Apple takes a day or two to produce the first reports. Run this again then.");
+    return;
+  }
+
+  for (const want of REPORTS) {
+    let found = null;
+    for (const q of live) {
+      const reports = await getAll(`/v1/analyticsReportRequests/${q.id}/reports?filter[name]=${encodeURIComponent(want.name)}`);
+      for (const rep of reports) {
+        const inst = await getAll(`/v1/analyticsReports/${rep.id}/instances?filter[granularity]=DAILY`);
+        if (inst.length) { found = { request: q, inst }; break; }
+      }
+      if (found) break;
+    }
+    console.log(`\n== ${want.label} (${want.name})`);
+    if (!found) { console.log("  no data yet"); continue; }
+    // Every daily instance, newest first; read the last 30 days of them.
+    const recent = found.inst.sort((a, b) => b.attributes.processingDate.localeCompare(a.attributes.processingDate)).slice(0, 30);
+    let tsv = "";
+    for (const i of recent) {
+      for (const seg of await getAll(`/v1/analyticsReportInstances/${i.id}/segments`)) {
+        const raw = Buffer.from(await (await fetch(seg.attributes.url)).arrayBuffer());
+        const text = gunzipSync(raw).toString("utf8");
+        tsv += tsv ? text.split("\n").slice(1).join("\n") + "\n" : text + "\n";
+      }
+    }
+    if (!tsv.trim()) { console.log("  no rows"); continue; }
+    const { total, byDay, columns } = summarise(tsv, want.key, want.value);
+    if (!total.size) { console.log(`  columns were: ${columns.join(", ")}`); continue; }
+    const days = [...byDay.keys()].sort();
+    console.log(`  ${days[0]} to ${days.at(-1)} (${days.length} days):`);
+    for (const [k, n] of [...total].sort((a, b) => b[1] - a[1])) console.log(`    ${k}: ${n}`);
+    for (const day of days.slice(-10)) console.log(`    ${day}  ${[...byDay.get(day)].map(([k, n]) => `${k} ${n}`).join(", ")}`);
+  }
+}
+
 async function uploadScreenshot(setId, file) {
   const reserved = await api("POST", "/v1/appScreenshots", {
     data: {
@@ -629,11 +724,12 @@ async function main() {
   const appId = process.env.ASC_APP_ID || DEFAULT_APP_ID;
   if (opts.command === "status") return status(appId);
   if (opts.command === "builds") return builds(appId);
+  if (opts.command === "analytics") return analytics(appId, opts);
   if (opts.command === "prepare") return prepare(appId, opts);
   if (opts.command === "submit") return submit(appId, opts);
   if (opts.command === "withdraw") return withdraw(appId, opts);
   if (opts.command === "promo") return promo(appId, opts);
-  throw new Error("Usage: node scripts/asc.mjs status | builds | prepare --version V --build N [--dry-run] | submit --version V [--dry-run] | withdraw --version V [--dry-run] | promo [--dry-run]");
+  throw new Error("Usage: node scripts/asc.mjs status | builds | analytics [--dry-run] | prepare --version V --build N [--dry-run] | submit --version V [--dry-run] | withdraw --version V [--dry-run] | promo [--dry-run]");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
