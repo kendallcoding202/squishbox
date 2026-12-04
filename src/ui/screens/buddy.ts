@@ -1,4 +1,5 @@
-import { CHARACTER_BY_ID, type Character } from "../../data/characters";
+import { CHARACTERS, CHARACTER_BY_ID, type Character } from "../../data/characters";
+import { PLAYDATE_CHANCE, pickPlaydate, playdateLine, visitorRoom, type Playdate } from "../../game/friends";
 import { BOTS, BOT_BY_ID, type Bot } from "../../game/bots";
 import { characterIdOf, finishOf } from "../../game/finishes";
 import { decorations, hasOwnVoice, momentText, nextMilestone, reached, tricks, type BuddyState, type Milestone } from "../../game/buddy";
@@ -7,8 +8,11 @@ import {
   pickStable, placeUnlocked, SPOT_BY_ID, spotsIn, visitorsFor, type Find, type Lane, type Spot,
 } from "../../game/room";
 import { systemRng } from "../../game/rng";
-import { dayKey, displayName, effectiveNow, ownedCount, seriesUnlocked, shownFinish, takeBuddyGift, type SaveState } from "../../game/state";
-import { confetti, h, hearts, onTap, toast } from "../dom";
+import {
+  cleanFriends, dayKey, displayName, effectiveNow, inviteFriend, MAX_FRIENDS, ownedCharacterIds, ownedCount, sendFriendHome,
+  seriesUnlocked, shownFinish, takeBuddyGift, type SaveState,
+} from "../../game/state";
+import { confetti, h, hearts, onTap, overlay, toast } from "../dom";
 import { artImg, propArt, roomArt } from "../art";
 import { dumplingEl } from "../dumpling";
 import { coin, haptic, squeak, success } from "../sound";
@@ -189,7 +193,31 @@ export function renderBuddy(): HTMLElement {
   // ---- who else is about ----
   // Real dumplings belonging to the neighbours a kid already trades with. Scenery, not a
   // trade prompt: they potter, they say hello, and that is all. See game/room.ts.
+  // ---- friends from the collection, who live here and go wherever the buddy goes ----
+  // A friend sold or traded away since last time quietly goes home before anything is drawn.
+  const before = s.friends.join();
+  cleanFriends(s);
+  if (s.friends.join() !== before) store.persist();
+  type Friend = { c: Character; name: string; el: HTMLElement; actor: HTMLElement; spot: Spot; busy: boolean };
+  const friends: Friend[] = s.friends.map((id, i) => {
+    const fc = CHARACTER_BY_ID.get(id) as Character;
+    // Spread out from the buddy's own starting spot so nobody begins on top of anyone else.
+    const startAt = (bud.at && SPOT_BY_ID.get(bud.at)) || (spots[0] as Spot);
+    const others = spots.filter((sp) => sp.id !== startAt.id);
+    const spot = others[(i * 2) % Math.max(1, others.length)] ?? startAt;
+    const fname = displayName(s, id);
+    const actorEl = h("div", { class: "friend-actor" }, dumplingEl(fc, 92, { idle: true, finish: shownFinish(s.inventory, id), decorative: true }));
+    const el = h("div", {
+      class: "friend" + (spot.lane === "back" ? " far" : ""),
+      style: `left:${spot.x}%`,
+      role: "button", tabindex: "0",
+      "aria-label": `${fname}, ${name}'s friend. Tap to play.`,
+    }, actorEl);
+    return { c: fc, name: fname, el, actor: actorEl, spot, busy: false };
+  });
+
   const visitors = visitorsFor(here.id, dayKey(today), visitingBots(s).map((bot) => bot.id))
+    .slice(0, visitorRoom(friends.length))
     .map((plan) => {
       const bot = BOT_BY_ID.get(plan.botId);
       const inv = bot ? store.botInventory(bot.id) : {};
@@ -209,7 +237,7 @@ export function renderBuddy(): HTMLElement {
     })
     .filter(Boolean) as { bot: Bot; guest: Character; el: HTMLElement; spot: Spot }[];
 
-  const floor = h("div", { class: "room-floor" }, ...props.map((pr) => pr.el), ...visitors.map((v) => v.el), stage);
+  const floor = h("div", { class: "room-floor" }, ...props.map((pr) => pr.el), ...visitors.map((v) => v.el), ...friends.map((f) => f.el), stage);
   const backdrop = roomArt(here.id);
   const windowArt = propArt("window");
   const room = h("div", {
@@ -233,6 +261,20 @@ export function renderBuddy(): HTMLElement {
     `${name} ${momentText(bud)}.`);
   const tell = (text: string): void => { says.textContent = text; };
   const spotLine = (spot: Spot): string => `${spot.says.replace("{name}", name)}.`;
+
+  // ---- the buddy changing its mind ----
+  // A tap that sends the buddy somewhere cancels only the buddy's own plan. It used to call
+  // pauseBuddyLife(), which is for leaving the screen: it also cleared every visitor's next
+  // stroll, so the first tap of a visit froze them all in place until the room was rebuilt.
+  // A playdate in progress is called off too, so its friend is free again and nothing from
+  // it fires later on a buddy that has gone somewhere else.
+  let playToken = 0;
+  function stopBuddy(): void {
+    clearTimeout(timer);
+    timer = 0;
+    playToken++;
+    for (const f of friends) f.busy = false;
+  }
 
   // ---- movement ----
   /** Put the buddy at a spot. Walk duration scales with distance so it reads as walking. */
@@ -291,8 +333,13 @@ export function renderBuddy(): HTMLElement {
     timer = window.setTimeout(wander, spot.actMs + 1400 + Math.floor(systemRng() * 1800));
   }
 
-  /** Choose somewhere and go. The whole autonomous half of the screen is these three lines. */
+  /** Choose somewhere and go. Now and then that somewhere is a friend instead of a spot. */
   function wander(): void {
+    const free = friends.filter((f) => !f.busy);
+    if (free.length && systemRng() < PLAYDATE_CHANCE) {
+      playdate(free[Math.floor(systemRng() * free.length)] as Friend);
+      return;
+    }
     const spot = pickSpot(bud, systemRng);
     tell(`${name} is off to have a look.`);
     moveTo(spot, () => settle(spot));
@@ -301,9 +348,123 @@ export function renderBuddy(): HTMLElement {
   /** The kid points at a spot: drop whatever was planned and go there now. */
   function send(spot: Spot): void {
     if (!interrupt()) return;
-    pauseBuddyLife();
+    stopBuddy();
     haptic("light");
     moveTo(spot, () => settle(spot));
+  }
+
+  // ---- playdates ----
+  /** Walk a friend somewhere. Returns how long the walk takes. */
+  function walkFriend(f: Friend, x: number, lane: Lane): number {
+    const from = Number.parseFloat(f.el.style.left || "50");
+    const ms = Math.round(500 + Math.abs(x - from) * 14);
+    f.el.style.transition = `left ${ms}ms ease-in-out, bottom ${ms}ms ease-in-out, transform ${ms}ms ease-in-out`;
+    f.el.style.left = `${x}%`;
+    f.el.classList.toggle("far", lane === "back");
+    f.el.classList.add("walking");
+    visitorTimers.push(window.setTimeout(() => f.el.classList.remove("walking"), ms));
+    return ms;
+  }
+
+  /** Play an animation on a friend. Friends do not take part in the buddy's one-at-a-time rule. */
+  function actFriend(f: Friend, cls: string, ms: number): void {
+    f.actor.classList.remove(cls);
+    void f.actor.offsetWidth; // restart it if it was already playing
+    f.actor.classList.add(cls);
+    visitorTimers.push(window.setTimeout(() => f.actor.classList.remove(cls), ms));
+  }
+
+  /** What the two of them do once they are side by side. */
+  const TOGETHER: Record<Playdate["kind"], { buddy: string; friend: string; friendDelay?: number }> = {
+    tag: { buddy: "act-bounce", friend: "act-bounce", friendDelay: 250 },
+    dance: { buddy: "act-wiggle", friend: "act-wiggle", friendDelay: 200 },
+    whisper: { buddy: "act-gaze", friend: "act-sniff" },
+    nap: { buddy: "act-nap", friend: "act-nap" },
+    bounce: { buddy: "act-bounce", friend: "act-bounce", friendDelay: 450 },
+  };
+
+  /**
+   * The buddy goes and does something with a friend. Tag is a chase: the friend runs off,
+   * the buddy follows, twice, and they finish with a bounce. Everything else is the two of
+   * them meeting at a spot and doing one thing side by side.
+   */
+  function playdate(f: Friend): void {
+    if (!interrupt()) return;
+    stopBuddy();
+    const token = playToken;
+    const live = (): boolean => token === playToken;
+    f.busy = true;
+    const seatSpot = spots.find((sp) => sp.seat);
+    const p = pickPlaydate(systemRng, !!seatSpot);
+    const meet: Spot = p.kind === "nap" && seatSpot ? seatSpot : f.spot;
+    const side = meet.x > 50 ? -1 : 1;
+    const finish = (): void => {
+      if (!live()) return;
+      const t = TOGETHER[p.kind];
+      tell(playdateLine(p, name, f.name));
+      play(actor, t.buddy, p.ms, "ambient", () => {
+        const [bx, by] = headOf(actor);
+        hearts(bx, by, 3);
+        const [fx, fy] = headOf(f.el);
+        hearts(fx, fy, 3);
+        squeak(voiceOf(f.c.id), f.c.rarity);
+      });
+      visitorTimers.push(window.setTimeout(() => actFriend(f, t.friend, p.ms), t.friendDelay ?? 0));
+      visitorTimers.push(window.setTimeout(() => { f.busy = false; }, p.ms + 600));
+      timer = window.setTimeout(wander, p.ms + 1600 + Math.floor(systemRng() * 1400));
+    };
+
+    if (p.kind === "tag") {
+      // Two legs of chase across the floor, then a bounce where they end up.
+      const legs = spots.filter((sp) => sp.id !== f.spot.id).sort(() => systemRng() - 0.5).slice(0, 2);
+      tell(`${f.name} is it! ${name} gives chase.`);
+      const run = (i: number): void => {
+        if (!live()) return;
+        const leg = legs[i];
+        if (!leg) { finish(); return; }
+        const ms = walkFriend(f, leg.x, leg.lane);
+        f.spot = leg;
+        visitorTimers.push(window.setTimeout(() => {
+          if (live()) moveTo({ ...leg, x: leg.x - 7 * (leg.x > 50 ? 1 : -1) }, () => run(i + 1));
+        }, Math.min(350, ms)));
+      };
+      run(0);
+      return;
+    }
+
+    const fms = walkFriend(f, meet.x + 7 * side, meet.lane);
+    f.spot = meet;
+    tell(`${name} is off to find ${f.name}.`);
+    moveTo({ ...meet, x: meet.x - 7 * side }, () => {
+      // Whoever arrives first waits for the other.
+      visitorTimers.push(window.setTimeout(finish, Math.max(0, fms - 400)));
+    });
+  }
+
+  // Friends potter about between playdates, more slowly than the buddy and without the
+  // arrival routines, the same as visitors; and a tap on one means "come and play".
+  for (const f of friends) {
+    const amble = (): void => {
+      if (!f.busy) {
+        const pool = spots.filter((sp) => sp.id !== f.spot.id);
+        const next = pool[Math.floor(systemRng() * pool.length)] as Spot;
+        const ms = walkFriend(f, next.x + (systemRng() * 8 - 4), next.lane);
+        f.spot = next;
+        if (systemRng() < 0.4) visitorTimers.push(window.setTimeout(() => actFriend(f, "act-wiggle", 650), ms + 200));
+      }
+      visitorTimers.push(window.setTimeout(amble, 4000 + Math.floor(systemRng() * 6000)));
+    };
+    visitorTimers.push(window.setTimeout(amble, 1500 + Math.floor(systemRng() * 4000)));
+    onTap(f.el, () => {
+      const [hx, hy] = headOf(f.el);
+      hearts(hx, hy, 3);
+      squeak(voiceOf(f.c.id), f.c.rarity);
+      haptic("light");
+      actFriend(f, "act-bounce", 700);
+      if (f.busy) { tell(`${f.name} is busy playing with ${name}.`); return; }
+      tell(`${f.name} wants to play with ${name}!`);
+      visitorTimers.push(window.setTimeout(() => { if (!f.busy) playdate(f); }, 600));
+    });
   }
 
   /**
@@ -334,7 +495,7 @@ export function renderBuddy(): HTMLElement {
   // with nothing to stand on — the windowsill — are still somewhere a kid can point at.
   floor.addEventListener("pointerup", (e) => {
     const target = e.target as HTMLElement;
-    if (target.closest(".prop") || target.closest(".buddy-stage")) return;
+    if (target.closest(".prop") || target.closest(".buddy-stage") || target.closest(".friend") || target.closest(".visitor")) return;
     const box = floor.getBoundingClientRect();
     const x = ((e.clientX - box.left) / box.width) * 100;
     const lane: Lane = e.clientY - box.top < box.height * 0.45 ? "back" : "front";
@@ -348,7 +509,7 @@ export function renderBuddy(): HTMLElement {
   // the squish lives on the dumpling and is the one gesture the room must not take over.
   onTap(stage, () => {
     if (!interrupt()) return;
-    pauseBuddyLife();
+    stopBuddy();
     const [x, y] = headOf(actor);
     hearts(x, y);
     squeak(voiceOf(c.id), c.rarity);
@@ -361,7 +522,7 @@ export function renderBuddy(): HTMLElement {
   // ---- tricks: still earned by turning up, now performed wherever it happens to be ----
   const doTrick = (m: Milestone): void => {
     if (!interrupt()) return;
-    pauseBuddyLife();
+    stopBuddy();
     haptic("medium");
     const dur = m.id === "backflip" ? 1000 : m.id === "somersault" ? 900 : m.id === "wobble" ? 1200 : 700;
     tell(`${name} does a ${(m.button ?? m.label).toLowerCase()}!`);
@@ -446,6 +607,54 @@ export function renderBuddy(): HTMLElement {
     return card;
   })();
 
+  // ---- who lives here ----
+  const friendsPanel = ((): HTMLElement => {
+    const owned = ownedCharacterIds(s.inventory);
+    const candidates = CHARACTERS.filter((x) => owned.has(x.id) && x.id !== chr.id && !s.friends.includes(x.id));
+    const openInvite = (): void => {
+      const grid = h("div", { class: "invite-grid" }, ...candidates.map((x) => {
+        const tile = h("button", { class: "invite-tile", "aria-label": `Invite ${displayName(s, x.id)}` },
+          dumplingEl(x, 64, { finish: shownFinish(s.inventory, x.id), decorative: true }),
+          h("span", { class: "small" }, displayName(s, x.id)));
+        onTap(tile, () => {
+          let r = "";
+          store.update((st) => { r = inviteFriend(st, x.id); });
+          ov.remove();
+          if (r === "invited") { haptic("success"); toast(`${displayName(s, x.id)} moved in with ${name}!`); }
+          else if (r === "full") toast(`The room is full. Send a friend home first.`);
+        });
+        return tile;
+      }));
+      const ov = overlay(h("div", { class: "sheet" },
+        h("h2", null, `Who should live with ${name}?`),
+        h("p", { class: "muted small", style: "margin:4px 0 12px" }, `Up to ${MAX_FRIENDS} friends. They follow ${name} everywhere and play together. They stay in your collection too.`),
+        grid,
+        h("button", { class: "btn ghost block", style: "margin-top:14px", onclick: () => ov.remove() }, "Close"),
+      ));
+    };
+    const chips = friends.map((f) => {
+      const home = h("button", { class: "friend-home", "aria-label": `Send ${f.name} home` }, "\u00D7");
+      onTap(home, () => {
+        store.update((st) => { sendFriendHome(st, f.c.id); });
+        toast(`${f.name} went back to the basket.`);
+      });
+      return h("div", { class: "friend-chip" },
+        dumplingEl(f.c, 34, { finish: shownFinish(s.inventory, f.c.id), decorative: true }),
+        h("span", { class: "small", style: "font-weight:800" }, f.name), home);
+    });
+    const room = friends.length < MAX_FRIENDS;
+    return h("div", { style: "margin-top:16px" },
+      h("h2", null, "Friends"),
+      h("p", { class: "muted small", style: "margin-bottom:8px" }, friends.length
+        ? `${friends.length} of ${MAX_FRIENDS} living with ${name}. Tap one in the room to play.`
+        : `Invite dumplings from your collection to live with ${name}. They play together.`),
+      chips.length ? h("div", { class: "friend-chips" }, ...chips) : null,
+      room && candidates.length
+        ? h("button", { class: "btn secondary block", style: "margin-top:10px", onclick: openInvite }, "+ Invite a friend")
+        : room ? h("p", { class: "muted small" }, "Open more baskets to find friends to invite.") : null,
+    );
+  })();
+
   const trickList = tricks(bud);
   const next = nextMilestone(bud);
   const done = reached(bud);
@@ -500,6 +709,7 @@ export function renderBuddy(): HTMLElement {
       spots.some((sp) => sp.fillable)
         ? `Tap the bowl or the cup to put something out. Tap anywhere else to send ${name} over.`
         : `Tap anywhere in ${here.name.toLowerCase()} to send ${name} over.`),
+    friendsPanel,
     trickList.length
       ? h("div", { style: "margin-top:16px" },
           h("h2", null, "Tricks"),

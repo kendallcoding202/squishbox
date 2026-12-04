@@ -65,6 +65,11 @@ export interface SaveState {
    * starting again, which is what stops a backup from "restoring" what a grown-up cleared.
    */
   rev: number;
+  /**
+   * Dumplings from the collection invited to live with the buddy: character ids, at most
+   * MAX_FRIENDS, never the buddy itself. They go wherever the buddy goes.
+   */
+  friends: string[];
 }
 
 export const STARTING_COINS = 50;
@@ -107,6 +112,7 @@ export function newState(playerName = "You"): SaveState {
     celebrated: [],
     net: null,
     rev: 0,
+    friends: [],
   };
 }
 
@@ -262,6 +268,7 @@ export function chooseBuddy(state: SaveState, characterId: string, now: Date): b
   if (!ownsCharacter(state.inventory, characterId)) return false;
   if (state.buddy?.characterId === characterId) return false;
   state.buddy = newBuddy(characterId, effectiveNow(state, now).getTime());
+  cleanFriends(state); // a friend who becomes the buddy stops being a friend of itself
   log(state, "buddy", `${CHARACTER_BY_ID.get(characterId)?.name} is my buddy now`, now.getTime());
   return true;
 }
@@ -282,9 +289,53 @@ export function visitBuddy(state: SaveState, now: Date, pick: number): boolean {
   const today = effectiveNow(state, now);
   // A buddy that has been sold or traded away stops being the buddy, quietly.
   if (!ownsCharacter(state.inventory, state.buddy.characterId)) { state.buddy = null; return false; }
+  cleanFriends(state); // a friend sold or traded away goes home, quietly
   const first = recordVisit(state.buddy, dayKey(today), pick);
   if (first) markClockSeenExported(state, today);
   return first;
+}
+
+// ---- Friends in the buddy's room ----
+
+/** How many of the collection can live with the buddy at once. More than this and the room is a crowd. */
+export const MAX_FRIENDS = 3;
+
+export type InviteResult = "invited" | "full" | "not-owned" | "is-buddy" | "already" | "no-buddy";
+
+/** Invite a dumpling from the collection into the buddy's room. Any finish counts as owning it. */
+export function inviteFriend(state: SaveState, characterId: string): InviteResult {
+  if (!state.buddy) return "no-buddy";
+  if (!CHARACTER_BY_ID.has(characterId) || !ownsCharacter(state.inventory, characterId)) return "not-owned";
+  if (state.buddy.characterId === characterId) return "is-buddy";
+  if (state.friends.includes(characterId)) return "already";
+  if (state.friends.length >= MAX_FRIENDS) return "full";
+  state.friends.push(characterId);
+  return "invited";
+}
+
+/** Send a friend back to the basket. Nothing is lost: it is still in the collection. */
+export function sendFriendHome(state: SaveState, characterId: string): boolean {
+  const before = state.friends.length;
+  state.friends = state.friends.filter((id) => id !== characterId);
+  return state.friends.length < before;
+}
+
+/**
+ * Keep the friends list true: only dumplings still owned, known to this build, not the buddy,
+ * each once, and no more than MAX_FRIENDS. Run on load and whenever the buddy or the
+ * collection changes under it, so the room never draws a friend the kid no longer has.
+ */
+export function cleanFriends(state: SaveState): void {
+  const raw: unknown = state.friends;
+  const list = Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : [];
+  const out: string[] = [];
+  for (const id of list) {
+    if (out.includes(id) || out.length >= MAX_FRIENDS) continue;
+    if (!CHARACTER_BY_ID.has(id) || !ownsCharacter(state.inventory, id)) continue;
+    if (state.buddy?.characterId === id) continue;
+    out.push(id);
+  }
+  state.friends = out;
 }
 
 // ---- Shelf ----
@@ -627,6 +678,7 @@ export function readSave(raw: string | null | undefined): SaveRead {
     if (merged.buddy && !CHARACTER_BY_ID.has(merged.buddy.characterId)) merged.buddy = null;
     if (!Array.isArray(merged.unlockedSeries)) merged.unlockedSeries = [];
     if (!Array.isArray(merged.appliedDeliveries)) merged.appliedDeliveries = [];
+    cleanFriends(merged); // after the buddy and the inventory are settled: it reads both
     latchUnlocks(merged); // saves from before the latch: bank what the collection already earns
     if (!Number.isFinite(merged.coins)) merged.coins = fresh.coins;
     if (!Number.isFinite(merged.pity)) merged.pity = fresh.pity;

@@ -1,5 +1,6 @@
 import { RARITIES, RARITY_INFO, SERIES, SERIES_BY_ID, charactersInSeries, seasonOf, type Character, type Rarity, type SeriesId } from "../../data/characters";
-import { displayName, NICKNAME_MAX, onShelf, ownedInSeries, sellSpare, sellValue, seriesUnlocked, seriesUnlockProgress, setNickname, SHELF_MAX, toggleShelf, totalItems, chooseBuddy, setBuddyAside} from "../../game/state";
+import { displayName, NICKNAME_MAX, onShelf, ownedInSeries, sellSpare, sellValue, seriesUnlocked, seriesUnlockProgress, setNickname, SHELF_MAX, toggleShelf, totalItems, chooseBuddy, setBuddyAside,
+  inviteFriend, MAX_FRIENDS, sendFriendHome, type InviteResult } from "../../game/state";
 import { nextMilestone, reached } from "../../game/buddy";
 import { FINISH_INFO, FINISHES, itemKey, SPECIAL_FINISHES, type Finish } from "../../game/finishes";
 import { confetti, h, onTap, overlay, toast } from "../dom";
@@ -100,6 +101,17 @@ export function detail(c: Character, startFinish?: Finish): void {
       swap();
     } }, isBuddy ? "Not my buddy any more" : "\u{1F49B} Make my buddy") : null;
 
+    // Invite it to live with the buddy, from the same card. Only once there is a buddy to live with.
+    const isFriend = s.friends.includes(c.id);
+    const friendBtn = s.parent.buddyEnabled && s.buddy && !isBuddy ? h("button", { class: "btn sm" + (isFriend ? " secondary" : ""), onclick: () => {
+      let r: InviteResult | "home" = "home";
+      store.update((st) => { if (isFriend) sendFriendHome(st, c.id); else r = inviteFriend(st, c.id); });
+      const buddyName = s.buddy ? displayName(s, s.buddy.characterId) : "your buddy";
+      haptic("light");
+      toast(r === "home" ? `${c.name} went back to the basket` : r === "invited" ? `${c.name} moved in with ${buddyName}!` : r === "full" ? `${buddyName}'s room is full (${MAX_FRIENDS} friends)` : `${c.name} can't move in right now`);
+      swap();
+    } }, isFriend ? "Move out of the room" : "\u{1F3E0} Invite to the room") : null;
+
     return h("div", { class: "sheet" },
       h("div", { class: "reveal-stage" }, h("div", { class: "glow on", style: `background:${info.glow}` }), dumplingEl(c, 200, { idle: true, fullSquish: true, finish })),
       h("h2", { style: "margin-top:4px" }, nick ?? c.name),
@@ -110,7 +122,7 @@ export function detail(c: Character, startFinish?: Finish): void {
       h("p", { class: "muted", style: "margin-top:10px" }, c.flavor),
       h("p", { class: "muted small", style: "margin-top:6px" }, "Press and drag to squish!"),
       h("div", { class: "row", style: "margin-top:14px;gap:8px" }, nameInput, h("button", { class: "btn sm", onclick: saveNick }, "Name")),
-      h("div", { class: "row", style: "margin-top:10px;gap:8px;justify-content:center;flex-wrap:wrap" }, shelfBtn, buddyBtn),
+      h("div", { class: "row", style: "margin-top:10px;gap:8px;justify-content:center;flex-wrap:wrap" }, shelfBtn, buddyBtn, friendBtn),
       milestones,
       h("div", { class: "row between", style: "margin-top:12px" },
         h("div", { class: "small muted grow", style: "text-align:left" }, count >= 2 ? `You have ${count - 1} spare${count > 2 ? "s" : ""}. The Steam Pot pays ${sellValue(item)} coins each.` : `Get a second ${finish === "plain" ? "one" : FINISH_INFO[finish].label.toLowerCase() + " one"} to trade or sell it.`),
