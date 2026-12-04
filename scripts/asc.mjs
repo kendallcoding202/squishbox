@@ -398,7 +398,15 @@ async function analytics(appId, { dryRun }) {
     }
   } catch (e) { console.log(`\nReviews: not readable with this key (${e.message.slice(0, 120)})`); }
 
-  let requests = (await get(`/v1/apps/${appId}/analyticsReportRequests`)).data;
+  let requests;
+  try {
+    requests = (await get(`/v1/apps/${appId}/analyticsReportRequests`)).data;
+  } catch (e) {
+    // The App Manager key the releases use is refused here. Analytics needs a key whose role
+    // includes reports; see docs/RELEASING.md.
+    console.log(`\nApp Store analytics: this API key is not allowed to read them (${e.message.slice(0, 140)})`);
+    return;
+  }
   const live = requests.filter((q) => !q.attributes.stoppedDueToInactivity);
   console.log(`\nAnalytics report requests: ${requests.map((q) => `${q.attributes.accessType}${q.attributes.stoppedDueToInactivity ? " (stopped)" : ""}`).join(", ") || "none"}`);
   if (!live.some((q) => q.attributes.accessType === "ONGOING")) {
