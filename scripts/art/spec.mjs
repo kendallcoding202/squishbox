@@ -180,6 +180,14 @@ export const PROPS = {
 /** Props drawn from another prop's picture instead of the style reference: full from empty. */
 export const FILLED = { "bowl-full": "bowl", "cup-full": "cup" };
 
+/** Things that fall in Treat Catch, the kitchen game. Small, round and readable at 40px. */
+export const TREATS = {
+  riceball: "A small round white rice ball with a strip of dark green seaweed around its middle.",
+  strawberry: "A small plump red strawberry with a green leafy top.",
+  cookie: "A small round golden cookie with a few chocolate chips.",
+  star: "A small shiny golden star-shaped cookie that sparkles a little: the special one worth extra.",
+};
+
 /** The shop's baskets, by box id. */
 export const BOXES = {
   steamer: "A round bamboo steamer basket with its lid on, warm honey-coloured bamboo, with a little puff of steam escaping.",

@@ -602,3 +602,49 @@ input:focus, select:focus { outline: none; border-color: var(--accent); }
 }
 /* A focused sheet heading should not draw a box around itself; the sheet is already obvious. */
 .sheet h1:focus, .sheet h2:focus { outline: none; }
+
+/* ---- Mini-games ---- */
+.game-launch { display: flex; align-items: center; gap: 12px; width: 100%; margin-top: 14px; border: 2px solid var(--accent);
+  font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.game-launch-icon { font-size: 32px; line-height: 1; }
+.game-sheet { padding-top: 14px; }
+.game-head { display: flex; align-items: center; gap: 10px; }
+.game-head h2 { flex: 1; font-size: 19px; }
+.game-close { border: 0; background: transparent; font-size: 28px; line-height: 1; cursor: pointer; padding: 0 4px; color: var(--muted, #8a7a66); }
+.game-time { height: 6px; border-radius: 999px; background: rgba(0,0,0,0.08); margin: 10px 0; overflow: hidden; }
+.game-time-fill { display: block; height: 100%; width: 100%; background: var(--accent); border-radius: inherit; }
+.game-wrap { position: relative; }
+.game-stage { position: relative; height: min(58vh, 470px); border-radius: var(--radius); overflow: hidden; touch-action: none;
+  background-color: #f3e6d2; background-size: cover; background-position: 50% 43%; -webkit-user-select: none; user-select: none; }
+.game-stage .dumpling { pointer-events: none; }
+.game-panel { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.game-panel[hidden] { display: none; }
+.game-card { background: rgba(255,255,255,0.95); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); text-align: center; max-width: 320px; width: 100%; }
+.game-count { font-size: 64px; font-weight: 900; color: var(--accent); }
+.game-plus { position: absolute; font-weight: 900; font-size: 22px; color: #e8792f; pointer-events: none; transform: translate(-50%, 0);
+  animation: game-plus 0.8s ease-out forwards; z-index: 9; text-shadow: 0 1px 0 #fff; }
+@keyframes game-plus { to { transform: translate(-50%, -46px); opacity: 0; } }
+.game-buddy { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); z-index: 3; }
+.game-buddy.catcher { left: 0; transform: none; }
+.game-pal { position: absolute; bottom: 10px; z-index: 2; }
+.game-pal.left { left: 6%; } .game-pal.right { right: 6%; }
+.game-say { position: absolute; left: 0; right: 0; top: 10px; text-align: center; font-weight: 800; z-index: 8;
+  text-shadow: 0 1px 0 rgba(255,255,255,0.9); pointer-events: none; }
+/* Bubble Pop */
+.bubble { position: absolute; left: 0; top: 0; border-radius: 50%; border: 0; padding: 0; cursor: pointer; z-index: 5;
+  background: radial-gradient(circle at 32% 30%, rgba(255,255,255,0.95) 0 14%, rgba(255,255,255,0.25) 15% 55%, rgba(160,210,255,0.35) 56% 88%, rgba(255,255,255,0.8) 89% 100%);
+  box-shadow: inset 0 0 10px rgba(120,170,255,0.35); touch-action: none; }
+.bubble.gold { background: radial-gradient(circle at 32% 30%, #fffbe6 0 14%, rgba(255,220,100,0.45) 15% 60%, rgba(245,190,40,0.55) 61% 88%, #fff3c0 89% 100%);
+  box-shadow: 0 0 12px rgba(255,200,60,0.6); }
+.bubble.popped { animation: bubble-pop 0.25s ease-out forwards; }
+@keyframes bubble-pop { to { scale: 1.5; opacity: 0; } }
+/* Treat Catch */
+.treat { position: absolute; left: 0; top: 0; width: 40px; height: 40px; font-size: 32px; line-height: 40px; text-align: center; z-index: 4; pointer-events: none; }
+.treat.special { filter: drop-shadow(0 0 6px rgba(255,210,63,0.9)); }
+.treat-art { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* Hide and Seek */
+.cover { position: absolute; transform: translate(-50%, -100%); border: 0; background: transparent; padding: 0; cursor: pointer; touch-action: none; }
+.cover-art { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.hider { position: absolute; transform-origin: 50% 100%; transition: transform 0.35s ease-out; pointer-events: none; }
+.hider .dumpling { transform-origin: 50% 100%; }
+

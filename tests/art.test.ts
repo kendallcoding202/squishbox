@@ -26,6 +26,10 @@ describe("every picture the game shows is painted", () => {
     expect(missing("props", [...props, ...filled, "window"])).toEqual([]);
   });
 
+  it("every treat in Treat Catch", () => {
+    expect(missing("treats", ["riceball", "strawberry", "cookie", "star"])).toEqual([]);
+  });
+
   it("stays small enough for a phone", () => {
     for (const c of CHARACTERS) {
       const file = art("dumplings", c.id);

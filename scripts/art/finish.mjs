@@ -19,7 +19,7 @@ try { sharp = (await import("sharp")).default; } catch { console.error("Needs sh
 const root = new URL("../../", import.meta.url).pathname;
 const raw = join(root, "art-work", "raw");
 const out = join(root, "src", "art");
-const groups = process.argv.slice(2).length ? process.argv.slice(2) : ["dumplings", "props", "boxes", "rooms"];
+const groups = process.argv.slice(2).length ? process.argv.slice(2) : ["dumplings", "props", "boxes", "rooms", "treats"];
 const WIDE = new Set(["cushion", "puddle", "grass", "mat"]);
 
 /** Trim to the opaque outline. sharp's trim works from the corner colour, which is fully transparent here. */
@@ -76,6 +76,8 @@ async function run(group, id, file) {
   } else if (group === "props") {
     const wide = WIDE.has(id);
     await (await place(file, wide ? { box: [384, 160], canvas: [384, 160], pad: 0, centreY: true } : { box: [240, 240], canvas: [256, 256], pad: 8 })).webp(webp).toFile(dest);
+  } else if (group === "treats") {
+    await (await place(file, { box: [120, 120], canvas: [128, 128], pad: 4, centreY: true })).webp(webp).toFile(dest);
   } else if (group === "boxes") {
     await (await place(file, { box: [300, 300], canvas: [320, 320], pad: 10, centreY: true })).webp(webp).toFile(dest);
   } else if (group === "rooms") {

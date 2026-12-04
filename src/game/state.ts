@@ -70,6 +70,8 @@ export interface SaveState {
    * MAX_FRIENDS, never the buddy itself. They go wherever the buddy goes.
    */
   friends: string[];
+  /** Mini-game coins paid out today (capped, see GAME_COINS_PER_DAY) and each game's best score. */
+  games: { day: string; coins: number; best: Record<string, number> };
 }
 
 export const STARTING_COINS = 50;
@@ -113,6 +115,7 @@ export function newState(playerName = "You"): SaveState {
     net: null,
     rev: 0,
     friends: [],
+    games: { day: "", coins: 0, best: {} },
   };
 }
 
@@ -434,6 +437,53 @@ export function takeBuddyGift(state: SaveState, today: Date): number {
   return gift.coins;
 }
 
+// ---- Mini-games in the buddy's places ----
+
+/**
+ * Coins the games can pay in one day, all games together. Enough to be worth a few rounds,
+ * small next to the daily claim and the buddy's gift, so the games are something to play
+ * rather than a job: once it is reached they carry on, for fun, and say so.
+ */
+export const GAME_COINS_PER_DAY = 30;
+/** Most a single round can pay, so one long lucky round cannot take the whole day's coins. */
+export const GAME_COINS_PER_ROUND = 10;
+
+/** What a score is worth: one coin for every `per` points, capped per round. */
+export function gameCoins(score: number, per: number): number {
+  if (!Number.isFinite(score) || score <= 0) return 0;
+  return Math.min(GAME_COINS_PER_ROUND, Math.floor(score / Math.max(1, per)));
+}
+
+export function gameCoinsLeftToday(state: SaveState, today: Date): number {
+  const key = dayKey(effectiveNow(state, today));
+  return state.games.day === key ? Math.max(0, GAME_COINS_PER_DAY - state.games.coins) : GAME_COINS_PER_DAY;
+}
+
+export interface GameResult { coins: number; best: boolean; capped: boolean }
+
+/**
+ * Bank a finished round: the coins it earned, up to what is left of today's allowance, and a
+ * new best score if it is one. Uses the forward-only clock, like every other daily allowance,
+ * so winding the date back does not refill it.
+ */
+export function finishGame(state: SaveState, gameId: string, score: number, per: number, today: Date): GameResult {
+  const now = effectiveNow(state, today);
+  const key = dayKey(now);
+  markClockSeen(state, now);
+  if (state.games.day !== key) state.games = { ...state.games, day: key, coins: 0 };
+  const earned = gameCoins(score, per);
+  const left = Math.max(0, GAME_COINS_PER_DAY - state.games.coins);
+  const coins = Math.min(earned, left);
+  state.games.coins += coins;
+  state.coins += coins;
+  state.stats.coinsEarned += coins;
+  const clean = Number.isFinite(score) ? Math.max(0, Math.floor(score)) : 0;
+  const best = clean > (state.games.best[gameId] ?? 0);
+  if (best) state.games.best[gameId] = clean;
+  if (coins) log(state, "buddy", `+${coins} coins from a game`, now.getTime());
+  return { coins, best, capped: coins < earned };
+}
+
 export function boxesOpenedToday(state: SaveState, today: Date): number {
   return state.boxesToday.day === dayKey(effectiveNow(state, today)) ? state.boxesToday.count : 0;
 }
@@ -679,6 +729,10 @@ export function readSave(raw: string | null | undefined): SaveRead {
     if (!Array.isArray(merged.unlockedSeries)) merged.unlockedSeries = [];
     if (!Array.isArray(merged.appliedDeliveries)) merged.appliedDeliveries = [];
     cleanFriends(merged); // after the buddy and the inventory are settled: it reads both
+    if (!obj(merged.games)) merged.games = fresh.games;
+    if (typeof merged.games.day !== "string") merged.games.day = "";
+    if (!Number.isFinite(merged.games.coins) || merged.games.coins < 0) merged.games.coins = 0;
+    if (!obj(merged.games.best)) merged.games.best = {};
     latchUnlocks(merged); // saves from before the latch: bank what the collection already earns
     if (!Number.isFinite(merged.coins)) merged.coins = fresh.coins;
     if (!Number.isFinite(merged.pity)) merged.pity = fresh.pity;

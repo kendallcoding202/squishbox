@@ -15,6 +15,7 @@ import {
 import { confetti, h, hearts, onTap, overlay, toast } from "../dom";
 import { artImg, propArt, roomArt } from "../art";
 import { dumplingEl } from "../dumpling";
+import { GAME_FOR_PLACE, openGame } from "../games";
 import { coin, haptic, squeak, success } from "../sound";
 import { store } from "../store";
 
@@ -607,6 +608,23 @@ export function renderBuddy(): HTMLElement {
     return card;
   })();
 
+  // ---- a game to play here ----
+  const game = GAME_FOR_PLACE[here.id];
+  const gameCard = game ? h("button", { class: "card game-launch", onclick: () => {
+    stopBuddy();
+    openGame(game, {
+      buddy: chr, buddyFinish: shownFinish(s.inventory, chr.id), buddyName: name,
+      friends: friends.map((f) => ({ c: f.c, finish: shownFinish(s.inventory, f.c.id) })),
+      backdrop: roomArt(here.id),
+    });
+  } },
+    h("span", { class: "game-launch-icon", "aria-hidden": "true" }, game.icon),
+    h("span", { class: "grow", style: "text-align:left" },
+      h("b", null, `Play ${game.title}`),
+      h("span", { class: "muted small", style: "display:block" }, s.games.best[game.id] ? `Best score ${s.games.best[game.id]}` : `A quick game with ${name}`)),
+    h("span", { class: "pill" }, "Play"),
+  ) : null;
+
   // ---- who lives here ----
   const friendsPanel = ((): HTMLElement => {
     const owned = ownedCharacterIds(s.inventory);
@@ -709,6 +727,7 @@ export function renderBuddy(): HTMLElement {
       spots.some((sp) => sp.fillable)
         ? `Tap the bowl or the cup to put something out. Tap anywhere else to send ${name} over.`
         : `Tap anywhere in ${here.name.toLowerCase()} to send ${name} over.`),
+    gameCard,
     friendsPanel,
     trickList.length
       ? h("div", { style: "margin-top:16px" },

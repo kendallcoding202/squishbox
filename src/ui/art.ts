@@ -15,6 +15,7 @@ const pick = (files: Record<string, string>) => {
 export const dumplingArt = pick(import.meta.glob("../art/dumplings/*.webp", { eager: true, query: "?url", import: "default" }));
 export const propArt = pick(import.meta.glob("../art/props/*.webp", { eager: true, query: "?url", import: "default" }));
 export const boxArt = pick(import.meta.glob("../art/boxes/*.webp", { eager: true, query: "?url", import: "default" }));
+export const treatArt = pick(import.meta.glob("../art/treats/*.webp", { eager: true, query: "?url", import: "default" }));
 export const roomArt = pick(import.meta.glob("../art/rooms/*.webp", { eager: true, query: "?url", import: "default" }));
 
 /** An <img> that is only a picture: not draggable, not selectable, not read out. */
