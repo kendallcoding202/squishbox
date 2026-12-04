@@ -108,6 +108,10 @@ function seedSave(now = new Date(PRETEND_TODAY)) {
     nicknames: { c04: "Bouncy" },
     rewardsClaimed: ["first5"],
     onboarded: true,
+    // Two friends living with the buddy and a few things bought, so the buddy frames show
+    // the room as a place to play in. See src/game/state.ts (friends, decor).
+    friends: ["c09", "u02"],
+    decor: ["ballpit", "rockinghorse", "sandpit", "swing"],
     shelf: ["l01", "c10", "u08", "c04"],
     celebrated: ["s2"],
     net: null,

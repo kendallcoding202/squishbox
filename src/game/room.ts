@@ -86,7 +86,33 @@ export interface Spot {
   whereabouts: string;
   /** Tapping this sends the buddy over. The bowl and the cup are filled instead. */
   fillable?: "bowl" | "cup";
+  /** Drawn larger: something to play on rather than a small thing on the floor. */
+  big?: boolean;
 }
+
+/**
+ * Things to buy for the buddy's places. Each is a spot like any other once it is bought:
+ * somewhere new for the buddy (and its friends) to go, with its own thing to do there.
+ * Bought once, kept for good. Never needed for anything: the places are whole without them.
+ */
+export interface Decor extends Spot {
+  name: string;
+  price: number;
+}
+
+export const DECOR: readonly Decor[] = [
+  { id: "ballpit", name: "Ball pit", price: 60, place: "room", x: 33, lane: "front", act: "bounces", actMs: 1500, says: "{name} is diving into the ball pit", weight: 3, glyph: "\u{1F534}", whereabouts: "at the bottom of the ball pit", big: true },
+  { id: "rockinghorse", name: "Rocking horse", price: 90, place: "room", x: 67, lane: "front", act: "rock", actMs: 2200, says: "{name} is riding the rocking horse", weight: 3, glyph: "\u{1F434}", whereabouts: "behind the rocking horse", big: true },
+  { id: "slide", name: "Slide", price: 120, place: "room", x: 36, lane: "back", act: "slide", actMs: 1600, says: "{name} is zooming down the slide", weight: 3, glyph: "\u{1F6DD}", whereabouts: "at the bottom of the slide", big: true },
+  { id: "sandpit", name: "Sandpit", price: 60, place: "garden", x: 33, lane: "front", act: "dig", actMs: 1800, says: "{name} is building a sandcastle", weight: 3, glyph: "\u{1F3D6}\uFE0F", whereabouts: "buried in the sandpit", big: true },
+  { id: "swing", name: "Swing", price: 90, place: "garden", x: 67, lane: "front", act: "swing", actMs: 2400, says: "{name} is swinging on the swing", weight: 3, glyph: "\u{1F3A0}", whereabouts: "under the swing", big: true },
+  { id: "pool", name: "Paddling pool", price: 120, place: "garden", x: 40, lane: "back", act: "bounces", actMs: 1500, says: "{name} is splashing in the paddling pool", weight: 3, glyph: "\u{1F4A6}", whereabouts: "at the bottom of the paddling pool", big: true },
+  { id: "cupcakes", name: "Cupcake stand", price: 60, place: "kitchen", x: 34, lane: "front", act: "nibble", actMs: 1600, says: "{name} is putting sprinkles on a cupcake", weight: 3, glyph: "\u{1F9C1}", whereabouts: "under the cupcake stand", big: true },
+  { id: "playkitchen", name: "Toy kitchen", price: 90, place: "kitchen", x: 66, lane: "front", act: "sniff", actMs: 1800, says: "{name} is cooking up something tasty", weight: 3, glyph: "\u{1F373}", whereabouts: "in the toy oven", big: true },
+  { id: "gingerbread", name: "Gingerbread house", price: 120, place: "kitchen", x: 44, lane: "back", act: "gaze", actMs: 2400, says: "{name} is admiring the gingerbread house", weight: 3, glyph: "\u{1F3E0}", whereabouts: "behind the gingerbread house", big: true },
+];
+
+export const DECOR_BY_ID: ReadonlyMap<string, Decor> = new Map(DECOR.map((d) => [d.id, d]));
 
 export const SPOTS: readonly Spot[] = [
   // ---- The room. Spot ids stay as they were so an existing save's `at` still resolves. ----
@@ -114,10 +140,12 @@ export const SPOTS: readonly Spot[] = [
   { id: "shelf", place: "kitchen", x: 88, lane: "back", act: "dig", actMs: 1800, says: "{name} is rooting through the shelf", weight: 2, propX: 95, glyph: "\u{1F96B}", whereabouts: "on the top shelf" },
 ];
 
-export const SPOT_BY_ID: ReadonlyMap<string, Spot> = new Map(SPOTS.map((s) => [s.id, s]));
+// Bought things are spots too, so a buddy left standing on its slide still resolves next time.
+export const SPOT_BY_ID: ReadonlyMap<string, Spot> = new Map([...SPOTS, ...DECOR].map((s) => [s.id, s]));
 
-export function spotsIn(placeId: string): Spot[] {
-  return SPOTS.filter((s) => s.place === placeId);
+/** The spots in a place, plus whatever has been bought for it. */
+export function spotsIn(placeId: string, owned: readonly string[] = []): Spot[] {
+  return [...SPOTS.filter((s) => s.place === placeId), ...DECOR.filter((d) => d.place === placeId && owned.includes(d.id))];
 }
 
 /** Where the buddy is. Derived from the spot rather than stored, so the two cannot disagree. */
@@ -210,9 +238,9 @@ export function placeProgress(b: BuddyState, placeId: string): [number, number] 
  * it always actually moves, and a filled bowl or cup pulls hard — that is the whole feeding
  * loop: you put something out, and it comes over in its own time rather than on a button.
  */
-export function pickSpot(b: BuddyState, rng: Rng): Spot {
+export function pickSpot(b: BuddyState, rng: Rng, owned: readonly string[] = []): Spot {
   const here = placeOf(b).id;
-  const options = spotsIn(here).filter((s) => s.id !== b.at);
+  const options = spotsIn(here, owned).filter((s) => s.id !== b.at);
   const weightOf = (s: Spot): number => {
     if (s.fillable === "bowl" && b.bowl) return s.weight + 10;
     if (s.fillable === "cup" && b.cup) return s.weight + 10;

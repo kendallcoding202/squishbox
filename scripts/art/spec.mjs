@@ -177,6 +177,19 @@ export const PROPS = {
   "mat": { wide: true, text: "A round woven straw mat seen from slightly above, warm beige, wide and flat, like a little rug to sit on." },
 };
 
+/** Things to buy for the buddy's places (DECOR in src/game/room.ts). Bigger than the props, and things to play on. */
+export const DECOR = {
+  ballpit: "A small round inflatable ball pit, pale blue, full of colourful plastic balls in red, yellow, blue and green.",
+  rockinghorse: "A small wooden rocking horse painted cream and pastel pink, with a soft yellow yarn mane and a little red saddle.",
+  slide: "A small children's indoor plastic slide in pastel mint and yellow, with three little steps up the back, seen from the side.",
+  sandpit: "A small square wooden sandpit full of golden sand, with a little red bucket, a blue spade and half a sandcastle in it.",
+  swing: "A small garden swing: a wooden frame painted white with a simple wooden seat hanging on two ropes.",
+  pool: "A small round inflatable paddling pool, pastel blue with white stripes, full of clear water with a yellow rubber duck floating in it.",
+  cupcakes: "A small tiered cake stand holding four cupcakes with pastel pink, mint and lemon icing and sprinkles.",
+  playkitchen: "A small wooden toy kitchen for children: a little cream cooker with two hobs, a tiny pan and a pastel blue oven door.",
+  gingerbread: "A small gingerbread house with white icing on the roof edges, gumdrop sweets and a little candy-cane door frame.",
+};
+
 /** Props drawn from another prop's picture instead of the style reference: full from empty. */
 export const FILLED = { "bowl-full": "bowl", "cup-full": "cup" };
 

@@ -4,12 +4,12 @@ import { BOTS, BOT_BY_ID, type Bot } from "../../game/bots";
 import { characterIdOf, finishOf } from "../../game/finishes";
 import { decorations, hasOwnVoice, momentText, nextMilestone, reached, tricks, type BuddyState, type Milestone } from "../../game/buddy";
 import {
-  arrive, found, giftFor, giftReady, HOME_PLACE, nextFind, openPlaces, pickSpot, PLACES, placeOf, placeProgress,
+  arrive, DECOR, found, giftFor, giftReady, HOME_PLACE, nextFind, openPlaces, pickSpot, PLACES, placeOf, placeProgress,
   pickStable, placeUnlocked, SPOT_BY_ID, spotsIn, visitorsFor, type Find, type Lane, type Spot,
 } from "../../game/room";
 import { systemRng } from "../../game/rng";
 import {
-  cleanFriends, dayKey, displayName, effectiveNow, inviteFriend, MAX_FRIENDS, ownedCharacterIds, ownedCount, sendFriendHome,
+  buyDecor, cleanFriends, dayKey, displayName, effectiveNow, inviteFriend, MAX_FRIENDS, ownedCharacterIds, ownedCount, sendFriendHome,
   seriesUnlocked, shownFinish, takeBuddyGift, type SaveState,
 } from "../../game/state";
 import { confetti, h, hearts, onTap, overlay, toast } from "../dom";
@@ -50,6 +50,8 @@ let acting: { cls: string; kind: "ambient" | "trick"; timer: number; actor: HTML
 let timer = 0;
 /** One pending amble per visitor. Nothing in this room may outlive the screen that made it. */
 let visitorTimers: number[] = [];
+/** Something just bought: the buddy goes straight over to try it when the room is next drawn. */
+let tryOut: string | null = null;
 
 /** Stop the room. Called when leaving the tab, hiding the app, or rebuilding the screen. */
 export function pauseBuddyLife(): void {
@@ -149,7 +151,7 @@ export function renderBuddy(): HTMLElement {
   // Every prop is positioned from its own spot, so the furniture and the engine cannot drift
   // apart, and adding a place is a matter of adding spots rather than writing a screen.
   const here = placeOf(bud);
-  const spots = spotsIn(here.id);
+  const spots = spotsIn(here.id, s.decor);
 
   // What a prop shows: its painting where there is one, its emoji where there is not. The
   // bowl and the cup each have a full and an empty painting, so filling one is something
@@ -170,7 +172,7 @@ export function renderBuddy(): HTMLElement {
     .map((spot) => {
       const seat = spot.seat === true;
       const el = h("div", {
-        class: `prop ${spot.id}${seat ? " seat" : ""}${spot.lane === "back" ? " back" : ""}`,
+        class: `prop ${spot.id}${seat ? " seat" : ""}${spot.lane === "back" ? " back" : ""}${spot.big ? " big" : ""}`,
         style: `left:${spot.propX ?? spot.x}%`,
         role: "button", tabindex: "0",
         "aria-label": spot.fillable
@@ -341,7 +343,7 @@ export function renderBuddy(): HTMLElement {
       playdate(free[Math.floor(systemRng() * free.length)] as Friend);
       return;
     }
-    const spot = pickSpot(bud, systemRng);
+    const spot = pickSpot(bud, systemRng, s.decor);
     tell(`${name} is off to have a look.`);
     moveTo(spot, () => settle(spot));
   }
@@ -625,6 +627,31 @@ export function renderBuddy(): HTMLElement {
     h("span", { class: "pill" }, "Play"),
   ) : null;
 
+  // ---- things to buy for this place ----
+  const decorPanel = ((): HTMLElement => {
+    const items = DECOR.filter((d) => d.place === here.id);
+    const rows = items.map((d) => {
+      const owned = s.decor.includes(d.id);
+      const short = d.price - s.coins;
+      const url = propArt(d.id);
+      const btn = h("button", { class: "btn sm" + (owned ? " secondary" : ""), disabled: owned || short > 0 }, owned ? "\u2713 Yours" : short > 0 ? `Need ${short} more` : `Buy \u00B7 ${d.price}`);
+      if (!owned && short <= 0) onTap(btn, () => {
+        let r = "";
+        store.update((st) => { r = buyDecor(st, d.id, Date.now()); if (r === "bought") tryOut = d.id; });
+        if (r === "bought") { coin(); haptic("success"); toast(`The ${d.name.toLowerCase()} is in ${here.id === "room" ? "the room" : `the ${here.id}`}!`); }
+      });
+      return h("div", { class: "decor-row" },
+        h("div", { class: "decor-pic" }, url ? artImg(url, "prop-art") : d.glyph),
+        h("div", { class: "grow" }, h("b", null, d.name), h("span", { class: "muted small", style: "display:block" }, `${d.says.replace("{name}", name)}.`)),
+        btn);
+    });
+    return h("div", { style: "margin-top:16px" },
+      h("h2", null, `Decorate ${here.id === "room" ? "the room" : `the ${here.id}`}`),
+      h("p", { class: "muted small", style: "margin-bottom:8px" }, `New things for ${name} and friends to play on. You have ${s.coins} coins.`),
+      h("div", { class: "card", style: "padding:6px 12px" }, ...rows),
+    );
+  })();
+
   // ---- who lives here ----
   const friendsPanel = ((): HTMLElement => {
     const owned = ownedCharacterIds(s.inventory);
@@ -711,7 +738,15 @@ export function renderBuddy(): HTMLElement {
   const start = (bud.at && SPOT_BY_ID.get(bud.at)) || (spots[0] as Spot);
   stage.style.left = `${start.x}%`;
   stage.classList.toggle("far", start.lane === "back");
-  timer = window.setTimeout(wander, 2800); // long enough to read what it got up to
+  const fresh = tryOut ? spots.find((sp) => sp.id === tryOut) : undefined;
+  tryOut = null;
+  if (fresh) {
+    // Just bought: straight over to try it out.
+    tell(`${name} wants to try the new ${(fresh as { name?: string }).name?.toLowerCase() ?? "thing"}!`);
+    timer = window.setTimeout(() => moveTo(fresh, () => settle(fresh)), 700);
+  } else {
+    timer = window.setTimeout(wander, 2800); // long enough to read what it got up to
+  }
 
   return h("div", { class: "screen buddy-screen" },
     h("div", { class: "topbar" },
@@ -729,6 +764,7 @@ export function renderBuddy(): HTMLElement {
         : `Tap anywhere in ${here.name.toLowerCase()} to send ${name} over.`),
     gameCard,
     friendsPanel,
+    decorPanel,
     trickList.length
       ? h("div", { style: "margin-top:16px" },
           h("h2", null, "Tricks"),

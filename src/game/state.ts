@@ -1,7 +1,7 @@
 import { CHARACTERS, CHARACTER_BY_ID, CORE_CHARACTERS, RARITY_INFO, SERIES, SERIES_BY_ID, charactersInSeries, seasonOpen, type Rarity, type SeriesId } from "../data/characters";
 import type { Box } from "../data/boxes";
 import { newBuddy, normalizeBuddy, recordVisit, type BuddyState } from "./buddy";
-import { giftFor, giftReady } from "./room";
+import { DECOR_BY_ID, giftFor, giftReady } from "./room";
 import { characterIdOf, FINISH_INFO, itemKey, parseItem, rollFinish, type Finish } from "./finishes";
 import { PITY_AT, rollBox } from "./odds";
 import type { Rng } from "./rng";
@@ -72,6 +72,8 @@ export interface SaveState {
   friends: string[];
   /** Mini-game coins paid out today (capped, see GAME_COINS_PER_DAY) and each game's best score. */
   games: { day: string; coins: number; best: Record<string, number> };
+  /** Things bought for the buddy's places (DECOR ids). Kept for good. */
+  decor: string[];
 }
 
 export const STARTING_COINS = 50;
@@ -116,6 +118,7 @@ export function newState(playerName = "You"): SaveState {
     rev: 0,
     friends: [],
     games: { day: "", coins: 0, best: {} },
+    decor: [],
   };
 }
 
@@ -437,6 +440,23 @@ export function takeBuddyGift(state: SaveState, today: Date): number {
   return gift.coins;
 }
 
+// ---- Decorating the buddy's places ----
+
+export type BuyDecorResult = "bought" | "owned" | "coins" | "unknown";
+
+/** Buy something for the buddy's places. Spends coins like a basket does, and is kept for good. */
+export function buyDecor(state: SaveState, id: string, now: number): BuyDecorResult {
+  const item = DECOR_BY_ID.get(id);
+  if (!item) return "unknown";
+  if (state.decor.includes(id)) return "owned";
+  if (state.coins < item.price) return "coins";
+  state.coins -= item.price;
+  state.stats.coinsSpent += item.price;
+  state.decor.push(id);
+  log(state, "buddy", `Bought the ${item.name.toLowerCase()} for ${item.price} coins`, now);
+  return "bought";
+}
+
 // ---- Mini-games in the buddy's places ----
 
 /**
@@ -733,6 +753,7 @@ export function readSave(raw: string | null | undefined): SaveRead {
     if (typeof merged.games.day !== "string") merged.games.day = "";
     if (!Number.isFinite(merged.games.coins) || merged.games.coins < 0) merged.games.coins = 0;
     if (!obj(merged.games.best)) merged.games.best = {};
+    merged.decor = Array.isArray(merged.decor) ? [...new Set(merged.decor.filter((d): d is string => typeof d === "string" && DECOR_BY_ID.has(d)))] : [];
     latchUnlocks(merged); // saves from before the latch: bank what the collection already earns
     if (!Number.isFinite(merged.coins)) merged.coins = fresh.coins;
     if (!Number.isFinite(merged.pity)) merged.pity = fresh.pity;

@@ -2,7 +2,7 @@ import { existsSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { BOXES } from "../src/data/boxes";
 import { CHARACTERS } from "../src/data/characters";
-import { PLACES, SPOTS } from "../src/game/room";
+import { DECOR, PLACES, SPOTS } from "../src/game/room";
 
 // The game falls back to its old drawings when a picture is missing, which is right for a
 // dumpling still being drawn and wrong for a release: one SVG dumpling in a basket of
@@ -24,6 +24,10 @@ describe("every picture the game shows is painted", () => {
     const props = SPOTS.filter((s) => s.glyph || s.seat).map((s) => s.id);
     const filled = SPOTS.filter((s) => s.fillable).map((s) => `${s.id}-full`);
     expect(missing("props", [...props, ...filled, "window"])).toEqual([]);
+  });
+
+  it("everything that can be bought for a place", () => {
+    expect(missing("props", DECOR.map((d) => d.id))).toEqual([]);
   });
 
   it("every treat in Treat Catch", () => {
