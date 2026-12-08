@@ -130,13 +130,25 @@ function token() {
   return cachedToken.value;
 }
 
+/** Apple's API has spells of answering 500 to perfectly good requests. Reads are retried through them. */
+const RETRY_WAITS_MS = (process.env.ASC_RETRY_WAITS_MS ?? "5000,15000,45000,90000").split(",").map(Number);
+
 async function api(method, path, body) {
   const url = path.startsWith("http") ? path : `${API}${path}`;
-  const res = await fetch(url, {
+  const send = () => fetch(url, {
     method,
     headers: { Authorization: `Bearer ${token()}`, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
+  let res = await send();
+  // Only reads are retried here: a write that failed with a 500 may still have happened, and
+  // the caller is the one that knows how to check (see createVersion).
+  for (const wait of method === "GET" ? RETRY_WAITS_MS : []) {
+    if (res.status < 500) break;
+    console.log(`  (Apple answered ${res.status} to ${method} ${path.split("?")[0]}; trying again in ${Math.round(wait / 1000)}s)`);
+    await new Promise((r) => setTimeout(r, wait));
+    res = await send();
+  }
   if (res.status === 204) return null;
   const text = await res.text();
   if (!res.ok) {
@@ -557,6 +569,37 @@ async function waitForBuild(appId, version, build) {
   }
 }
 
+/**
+ * Create a version, through Apple's spells of 500s. A failed create may still have gone
+ * through, so after each failure look for the version before asking again: creating it twice
+ * is refused, and that refusal would be the only error anyone saw.
+ */
+async function createVersion(appId, version) {
+  const body = {
+    data: {
+      type: "appStoreVersions",
+      attributes: { platform: "IOS", versionString: version, releaseType: "AFTER_APPROVAL" },
+      relationships: { app: { data: { type: "apps", id: appId } } },
+    },
+  };
+  let last;
+  for (const wait of [0, ...RETRY_WAITS_MS]) {
+    if (wait) {
+      console.log(`  (creating ${version} failed: ${last.message.slice(0, 120)}; checking and trying again in ${Math.round(wait / 1000)}s)`);
+      await new Promise((r) => setTimeout(r, wait));
+      const there = (await versions(appId)).find((v) => v.attributes.versionString === version);
+      if (there) return there;
+    }
+    try {
+      return (await api("POST", "/v1/appStoreVersions", body)).data;
+    } catch (e) {
+      last = e;
+      if (!/ 50\d /.test(e.message)) throw e;
+    }
+  }
+  throw last;
+}
+
 async function prepare(appId, { version, build, dryRun }) {
   if (!version || !build) throw new Error("prepare needs --version and --build");
   const say = dryRun ? "would" : "did";
@@ -573,14 +616,7 @@ async function prepare(appId, { version, build, dryRun }) {
     if (inFlight) throw new Error(`Version ${inFlight.attributes.versionString} is ${stateOf(inFlight)}. Apple allows one version in flight at a time; wait for it or deal with it first.`);
     console.log(`Version ${version}: ${say} create it, releasing automatically on approval`);
     if (!dryRun) {
-      const created = await api("POST", "/v1/appStoreVersions", {
-        data: {
-          type: "appStoreVersions",
-          attributes: { platform: "IOS", versionString: version, releaseType: "AFTER_APPROVAL" },
-          relationships: { app: { data: { type: "apps", id: appId } } },
-        },
-      });
-      record = created.data;
+      record = await createVersion(appId, version);
     }
   }
 
