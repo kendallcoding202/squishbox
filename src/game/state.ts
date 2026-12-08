@@ -23,6 +23,8 @@ export interface ParentSettings {
   onlineTrading: boolean;
   /** Looking after a buddy. On by default: it collects nothing and cannot punish a child. */
   buddyEnabled: boolean;
+  /** When a grown-up was last asked for an App Store rating (see game/review.ts). */
+  reviewAskedAt: number | null;
 }
 
 export interface NetCredentials { playerId: string; token: string; code: string; name: string }
@@ -105,7 +107,7 @@ export function newState(playerName = "You"): SaveState {
     log: [],
     // Online trading is off until a grown-up turns it on: nothing leaves the device by default,
     // and no server identity is created before a parent has had any say.
-    parent: { pin: null, tradingEnabled: true, dailyBoxCap: 10, onlineTrading: false, buddyEnabled: true },
+    parent: { pin: null, tradingEnabled: true, dailyBoxCap: 10, onlineTrading: false, buddyEnabled: true, reviewAskedAt: null },
     bots: {},
     settings: { sound: true },
     pity: 0,
@@ -758,6 +760,7 @@ export function readSave(raw: string | null | undefined): SaveRead {
     if (!Number.isFinite(merged.coins)) merged.coins = fresh.coins;
     if (!Number.isFinite(merged.pity)) merged.pity = fresh.pity;
     if (!Number.isFinite(merged.parent.dailyBoxCap) || merged.parent.dailyBoxCap < 1) merged.parent.dailyBoxCap = fresh.parent.dailyBoxCap;
+    if (!Number.isFinite(merged.parent.reviewAskedAt)) merged.parent.reviewAskedAt = null;
     // A save from before the counter existed is still older than nothing at all: start it
     // at 1 so it always outranks a state nobody has played.
     merged.rev = Number.isFinite(parsed.rev) && (parsed.rev as number) >= 0 ? Math.floor(parsed.rev as number) : 1;

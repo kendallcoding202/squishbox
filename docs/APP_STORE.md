@@ -84,8 +84,11 @@ Suggested description:
 Apple reviews Kids apps against guideline 1.3. Squishbox complies as built; keep it that way:
 
 - No third-party analytics or advertising SDKs. Do not add any.
-- No links out of the app without a parental gate. The only link is in the privacy page, which is
-  not reachable from inside the app.
+- No links out of the app without a parental gate. The one link out is "Rate Squishbox" in the
+  Parent corner, which is behind the PIN. (The privacy page has a link too, and is not reachable
+  from inside the app.)
+- No asking a child for a rating. Apple's rating sheet is requested only when a grown-up unlocks
+  the Parent corner, after enough play, at most every 120 days (src/game/review.ts).
 - No purchases. If coin packs are ever added, they must be behind a parental gate and the odds
   disclosure must stay on every box (guideline 3.1.1).
 - Nothing personal collected from children (COPPA). The only network calls go to the trading post, and only when a parent leaves friend trading on. See `docs/SERVER.md` for exactly what it receives.
